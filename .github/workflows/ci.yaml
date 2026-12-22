@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  lint:
+    name: Lint workflows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: actionlint
+        uses: docker://rhysd/actionlint:1.7.12
+        with:
+          args: -color
+
+      - name: zizmor
+        env:
+          ZIZMOR_VERSION: 1.33.1
+          GH_TOKEN: ${{ github.token }}
+        run: pipx run "zizmor==${ZIZMOR_VERSION}" --format=github .github/workflows
+
+  release-tools:
+    name: Release config
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+
+      - name: Install release tools
+        working-directory: release
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # Loads the default config's plugins from the pinned toolchain and
+      # renders release notes, without contacting npm or GitHub.
+      - name: Check default release config
+        run: node test/release-config.mjs
+
+  plugin-ci:
+    name: plugin-ci.yaml
+    uses: ./.github/workflows/plugin-ci.yaml
+    permissions:
+      contents: read
+    with:
+      working-directory: test/fixture-plugin
+      node-versions: '[22, 24]'
+      integration-node-versions: '[24]'
+      integration-env: |
+        FIXTURE_VALUE=a=b c

@@ -1,0 +1,125 @@
+name: npm release
+
+# Releases an npm package with semantic-release, publishing through npm trusted
+# publishing (OIDC) with provenance. Usage, setup and inputs: README.md in
+# HarperFast/workflows.
+#
+# npm matches its trusted publisher against the CALLING workflow's file name
+# and this job's environment, so the caller's file (e.g. release.yaml) and the
+# environment input must match the package's npm settings.
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Directory holding package.json, relative to the repository root.
+        type: string
+        default: .
+      node-version:
+        description: Node.js version for the release job.
+        type: string
+        default: '24'
+      build-script:
+        description: npm script to run before releasing. Empty skips it (a prepublishOnly script still runs on publish).
+        type: string
+        default: ''
+      environment:
+        description: GitHub environment for the release job. Must match the npm trusted publisher.
+        type: string
+        default: Release
+      release-branch:
+        description: Branch to release from. Runs on other refs exit without releasing.
+        type: string
+        default: main
+
+permissions: {}
+
+jobs:
+  release:
+    name: Release
+    if: github.ref == format('refs/heads/{0}', inputs.release-branch)
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    # One release per repository at a time. A queued run releases everything
+    # merged since the last tag.
+    concurrency:
+      group: npm-release-${{ github.repository }}-${{ inputs.working-directory }}
+      cancel-in-progress: false
+    permissions:
+      contents: write # version commit, tag and GitHub release
+      issues: write # release comments on issues
+      pull-requests: write # release comments on pull requests
+      id-token: write # npm trusted publishing and provenance
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # semantic-release pushes with the GITHUB_TOKEN passed to its own
+          # step, so no other step needs the credentials.
+          persist-credentials: false
+
+      # The release tools and default config come from this workflow's own
+      # commit, so a caller pinned to a SHA gets exactly the tools it pinned.
+      - name: Check workflow identity
+        env:
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          if [ -z "$WORKFLOW_REPOSITORY" ] || [ -z "$WORKFLOW_SHA" ]; then
+            echo "::error::job.workflow_repository or job.workflow_sha is empty; can't locate the release tools"
+            exit 1
+          fi
+          echo "Release tools from $WORKFLOW_REPOSITORY@$WORKFLOW_SHA"
+
+      - name: Checkout release tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .harperfast-workflows
+          sparse-checkout: release
+          persist-credentials: false
+
+      - name: Move release tools out of the workspace
+        env:
+          TOOLS: ${{ runner.temp }}/harperfast-workflows
+        run: mv .harperfast-workflows "$TOOLS"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+          cache-dependency-path: ${{ inputs.working-directory }}/package-lock.json
+
+      # No install scripts here or below: every step in this job can request
+      # the OIDC token npm accepts for publishing.
+      - name: Install dependencies
+        working-directory: ${{ inputs.working-directory }}
+        run: npm ci --ignore-scripts
+
+      - name: Install release tools
+        working-directory: ${{ runner.temp }}/harperfast-workflows/release
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Build
+        if: inputs.build-script != ''
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          SCRIPT: ${{ inputs.build-script }}
+        run: npm run "$SCRIPT"
+
+      - name: Release
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TOOLS: ${{ runner.temp }}/harperfast-workflows/release
+        run: |
+          # A repository with its own semantic-release config keeps it.
+          # Otherwise use the shared default.
+          args=()
+          if ! "$TOOLS/has-config.sh"; then
+            args=(--extends "$TOOLS/release.config.cjs")
+          fi
+          "$TOOLS/node_modules/.bin/semantic-release" "${args[@]}"

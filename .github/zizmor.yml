@@ -1,0 +1,5 @@
+rules:
+  self-repository:
+    # Keep the long-standing `./.github/workflows/...` form for local
+    # reusable workflows until actionlint supports zizmor's suggested syntax.
+    disable: true
