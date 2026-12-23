@@ -51,7 +51,8 @@ permissions: {}
 
 jobs:
   checks:
-    name: Checks (Node ${{ matrix.node-version }})
+    # No matrix value in the name: GitHub appends it ("Checks (22)"), and a skipped job keeps a clean name.
+    name: Checks
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -89,7 +90,7 @@ jobs:
           done
 
   integration:
-    name: Integration (Node ${{ matrix.node-version }})
+    name: Integration
     if: inputs.integration-test-script != ''
     runs-on: ubuntu-latest
     permissions:
