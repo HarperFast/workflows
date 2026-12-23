@@ -1,0 +1,12 @@
+{
+  "name": "fixture-plugin",
+  "private": true,
+  "description": "Minimal package that the self-test runs plugin-ci.yaml against",
+  "type": "module",
+  "scripts": {
+    "lint": "node --check index.js",
+    "test": "node --test",
+    "build": "node -e \"require('node:fs').writeFileSync('built.txt', 'ok')\"",
+    "test:integration": "node --test integration-check.js"
+  }
+}

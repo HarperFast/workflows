@@ -1,0 +1,10 @@
+{
+  "name": "harperfast-release-tools",
+  "private": true,
+  "description": "Pinned semantic-release toolchain for npm-release.yaml",
+  "dependencies": {
+    "@semantic-release/git": "11.0.1",
+    "conventional-changelog-conventionalcommits": "9.3.1",
+    "semantic-release": "25.0.9"
+  }
+}

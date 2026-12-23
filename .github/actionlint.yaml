@@ -1,0 +1,6 @@
+paths:
+  .github/workflows/npm-release.yaml:
+    ignore:
+      # job.workflow_repository and job.workflow_sha are documented contexts
+      # that actionlint 1.7.12 doesn't know yet (rhysd/actionlint#757).
+      - 'property "workflow_(repository|sha)" is not defined'

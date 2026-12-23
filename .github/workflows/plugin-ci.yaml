@@ -1,0 +1,165 @@
+name: Plugin CI
+
+# Lint, unit tests and Harper integration tests for a plugin or library.
+# Usage and inputs: README.md in HarperFast/workflows.
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Directory holding package.json, relative to the repository root.
+        type: string
+        default: .
+      node-versions:
+        description: JSON array of Node.js versions for the checks matrix.
+        type: string
+        default: '[22, 24, 26]'
+      scripts:
+        description: Space-separated npm scripts to run in the checks job. A script missing from package.json is skipped.
+        type: string
+        default: lint format:check test
+      integration-test-script:
+        description: npm script that runs the integration tests. Empty skips the integration job.
+        type: string
+        default: test:integration
+      integration-setup-scripts:
+        description: Space-separated npm scripts to run before the integration tests. A script missing from package.json is skipped.
+        type: string
+        default: build install:fixtures
+      integration-node-versions:
+        description: JSON array of Node.js versions for the integration matrix. Empty uses node-versions.
+        type: string
+        default: ''
+      integration-timeout-minutes:
+        description: Timeout for the integration test step.
+        type: number
+        default: 15
+      integration-env:
+        description: Extra environment variables for the integration tests, one KEY=VALUE per line.
+        type: string
+        default: ''
+      playwright:
+        description: Install Playwright's Chromium and its system dependencies before the integration tests.
+        type: boolean
+        default: false
+      failure-artifacts:
+        description: Paths to upload when the integration tests fail, one per line, relative to the repository root.
+        type: string
+        default: /tmp/harper-test-logs
+
+permissions: {}
+
+jobs:
+  checks:
+    # No matrix value in the name: GitHub appends it ("Checks (22)"), and a skipped job keeps a clean name.
+    name: Checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ${{ fromJSON(inputs.node-versions) }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+          cache-dependency-path: ${{ inputs.working-directory }}/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run scripts
+        env:
+          SCRIPTS: ${{ inputs.scripts }}
+        run: |
+          for script in $SCRIPTS; do
+            echo "::group::npm run $script"
+            npm run --if-present "$script"
+            echo "::endgroup::"
+          done
+
+  integration:
+    name: Integration
+    if: inputs.integration-test-script != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ${{ fromJSON(inputs.integration-node-versions || inputs.node-versions) }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      HARPER_INTEGRATION_TEST_LOG_DIR: /tmp/harper-test-logs
+      FORCE_COLOR: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+          cache-dependency-path: ${{ inputs.working-directory }}/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Set extra environment
+        if: inputs.integration-env != ''
+        env:
+          EXTRA_ENV: ${{ inputs.integration-env }}
+        run: |
+          while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            if [[ ! "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+              echo "::error::integration-env lines must be KEY=VALUE, got: $line"
+              exit 1
+            fi
+            printf '%s\n' "$line" >> "$GITHUB_ENV"
+          done <<< "$EXTRA_ENV"
+
+      - name: Run setup scripts
+        env:
+          SCRIPTS: ${{ inputs.integration-setup-scripts }}
+        run: |
+          for script in $SCRIPTS; do
+            echo "::group::npm run $script"
+            npm run --if-present "$script"
+            echo "::endgroup::"
+          done
+
+      - name: Install Playwright browsers
+        if: inputs.playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: Run integration tests
+        timeout-minutes: ${{ inputs.integration-timeout-minutes }}
+        env:
+          SCRIPT: ${{ inputs.integration-test-script }}
+        run: npm run "$SCRIPT"
+
+      - name: Upload artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integration-failure-node-${{ matrix.node-version }}
+          path: ${{ inputs.failure-artifacts }}
+          if-no-files-found: ignore
+          retention-days: 7
